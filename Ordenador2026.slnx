@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Ordenador.Cli/Ordenador.Cli.csproj" />
+    <Project Path="src/Ordenador.Core/Ordenador.Core.csproj" />
+    <Project Path="src/Ordenador.Gui/Ordenador.Gui.csproj" />
+  </Folder>
+</Solution>
