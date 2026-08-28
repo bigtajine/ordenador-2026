@@ -59,7 +59,7 @@ if (files.Count == 0) { Console.WriteLine("No matching textures found."); return
 
 string bc7Engine = opt.UseGpu && Ordenador.Core.Gpu.GpuBc7Encoder.Shared is { Available: true }
     ? "GPU" : "CPU";
-Console.WriteLine($"TexPress — {files.Count} texture(s), {opt.Parallelism} threads, BC7 on {bc7Engine}" +
+Console.WriteLine($"Ordenador2026 — {files.Count} texture(s), {opt.Parallelism} threads, BC7 on {bc7Engine}" +
                   (opt.DryRun ? "  [DRY RUN]" : ""));
 
 var sw = Stopwatch.StartNew();
@@ -108,7 +108,7 @@ return report.Failed > 0 ? 1 : 0;
 
 static void PrintHelp() => Console.WriteLine(
     """
-    TexPress — fast 64-bit texture optimizer (DDS / KTX2 / PNG / TGA / BMP)
+    Ordenador2026 — fast 64-bit texture optimizer (DDS / KTX2 / PNG / TGA / BMP)
 
     USAGE
       ordenador <folder-or-file> [options]

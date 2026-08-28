@@ -1,4 +1,4 @@
-# TexPress
+
 
 **A fast, 64-bit texture optimizer for game & flight-sim mods.** Compresses and resizes
 `DDS`, `KTX2`, `PNG`, `TGA` and `BMP` textures to modern block formats (BC1/BC3/BC5/**BC7**)
@@ -9,13 +9,13 @@ It is a from-scratch 2026 rewrite of the classic *Optimizer Textures ("Ordenador
 AdPipino. The original was a 32-bit tool built on the deprecated DirectX 9 `D3DX` library:
 it topped out at a 2 GB address space (so it threw `E_OUTOFMEMORY` on 8K textures while
 your RAM sat idle), spawned a fresh child process **and a new Direct3D device per texture**,
-and could not read modern MSFS `.KTX2` files at all. TexPress fixes all of that.
+and could not read modern MSFS `.KTX2` files at all. Ordenador2026 fixes all of that.
 
 ---
 
 ## Why it's better than the classic tool
 
-| | Classic Ordenador (2012) | **TexPress** |
+| | Classic Ordenador (2012) | **Ordenador2026** |
 |---|---|---|
 | Process model | 32-bit, 2 GB cap → OOM on big textures | **64-bit**, uses all your RAM |
 | Work dispatch | one child process + new D3D9 device **per file** | one process, **`Parallel.ForEach` across all cores** |
@@ -46,7 +46,7 @@ and could not read modern MSFS `.KTX2` files at all. TexPress fixes all of that.
 Grab the latest release from the [Releases](../../releases) page. Two self-contained executables,
 **no .NET install required**:
 
-- `TexPress.exe` — drag a folder onto the window, pick a preset, hit **Start**.
+- `Ordenador2026.exe` — drag a folder onto the window, pick a preset, hit **Start**.
 - `ordenador.exe` — the command-line version.
 
 ## CLI usage
@@ -115,7 +115,7 @@ dotnet publish src/Ordenador.Cli -c Release -r win-x64 -o publish/cli
 src/
   Ordenador.Core   class library — codecs, analysis, optimizer, parallel batch runner
   Ordenador.Cli    console front-end  (ordenador.exe)
-  Ordenador.Gui    WPF drag-drop UI   (TexPress.exe)
+  Ordenador.Gui    WPF drag-drop UI   (Ordenador2026.exe)
 ```
 
 ## How it works

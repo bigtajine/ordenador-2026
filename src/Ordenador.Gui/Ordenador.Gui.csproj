@@ -8,8 +8,8 @@
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
-    <AssemblyName>TexPress</AssemblyName>
-    <Product>TexPress</Product>
+    <AssemblyName>Ordenador2026</AssemblyName>
+    <Product>Ordenador2026</Product>
     <RootNamespace>Ordenador.Gui</RootNamespace>
   </PropertyGroup>
 

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using BCnEncoder.Encoder;
 using BCnEncoder.Shared;
 using Ordenador.Core;
 
@@ -13,11 +14,10 @@ namespace Ordenador.Gui;
 public sealed class MainWindow : Window
 {
     private static readonly string SettingsPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TexPress", "settings.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ordenador2026", "settings.json");
 
     private readonly Border _drop;
     private readonly TextBlock _dropText;
-    private readonly ComboBox _preset = new();
     private readonly ComboBox _maxSize = new();
     private readonly ComboBox _output = new();
     private readonly ComboBox _mips = new();
@@ -27,13 +27,21 @@ public sealed class MainWindow : Window
     private readonly CheckBox _deleteJunk = new() { Content = "Delete junk", IsChecked = false };
     private readonly CheckBox _gpu = new() { Content = "GPU BC7", IsChecked = true };
 
-    // advanced / customization
+    // extra options (mirrors the classic tool's "extra options" tab)
     private readonly ComboBox _opaqueFmt = new();
     private readonly ComboBox _oneBitFmt = new();
     private readonly ComboBox _translucentFmt = new();
     private readonly ComboBox _normalFmt = new();
+    private readonly ComboBox _quality = new();
+    private readonly ComboBox _parallelism = new();
+    private readonly CheckBox _fixBadSize = new() { Content = "Fix wrong size (round to valid block size)", IsChecked = true };
+    private readonly CheckBox _convertLoose = new() { Content = "Convert loose PNG/TGA/BMP to DDS" };
+    private readonly CheckBox _onlyIfSmaller = new() { Content = "Only overwrite if the result is smaller", IsChecked = true };
+    private readonly CheckBox _skipOptimal = new() { Content = "Skip files already optimal", IsChecked = true };
+    private readonly CheckBox _keepTimestamps = new() { Content = "Keep original timestamps", IsChecked = true };
+    private readonly CheckBox _normalAsBc5 = new() { Content = "Normal maps as BC5 (2-channel, smaller)" };
     private readonly ListBox _preserveList = new() { Height = 90 };
-    private readonly TextBox _preserveInput = new() { Width = 220, Margin = new Thickness(0, 0, 6, 0) };
+    private readonly TextBox _preserveInput = new() { Width = 240, Margin = new Thickness(0, 0, 6, 0) };
 
     private readonly Button _start = new() { Content = "Start", IsEnabled = false, Padding = new Thickness(24, 6, 24, 6) };
     private readonly ProgressBar _bar = new() { Height = 22, Minimum = 0, Maximum = 1 };
@@ -51,31 +59,38 @@ public sealed class MainWindow : Window
         Foreground = new SolidColorBrush(Color.FromRgb(0xdd, 0xdd, 0xdd))
     };
 
+    private readonly TextBlock _tabOptText = new() { Text = "Optimize", FontSize = 14, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly TextBlock _tabExtText = new() { Text = "Extra options", FontSize = 14, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly Border _tabOptLine = new() { Height = 2 };
+    private readonly Border _tabExtLine = new() { Height = 2 };
+    private UIElement _optimizePanel = null!, _extraPanel = null!;
+
     private string? _root;
     private CancellationTokenSource? _cts;
 
     public MainWindow()
     {
-        Title = "TexPress";
-        Width = 780; Height = 620; MinWidth = 640; MinHeight = 520;
+        Resources.MergedDictionaries.Add(Theme.Build());
+        Title = "Ordenador2026";
+        Width = 860; Height = 600; MinWidth = 680; MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = new SolidColorBrush(Color.FromRgb(0x1b, 0x1d, 0x21));
-        Foreground = Brushes.White;
-        FontFamily = new FontFamily("Segoe UI Semibold, Segoe UI");
+        FontFamily = new FontFamily("Segoe UI");
+        Background = (SolidColorBrush)Resources["Bg0"];
+        Foreground = (SolidColorBrush)Resources["TextPrimary"];
 
         _dropText = new TextBlock
         {
-            Text = "⬇  Drop a game / scenery / textures folder here\n(or click to browse)",
-            TextAlignment = TextAlignment.Center, FontSize = 15,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xbb, 0xbb, 0xbb)),
+            Text = "No folder selected — drop one here, or click to browse",
+            TextAlignment = TextAlignment.Center, FontSize = 13,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0x98, 0xa0)),
             VerticalAlignment = VerticalAlignment.Center
         };
         _drop = new Border
         {
-            Height = 120, Margin = new Thickness(0, 0, 0, 12),
-            Background = new SolidColorBrush(Color.FromRgb(0x2d, 0x30, 0x35)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x55, 0x5a, 0x62)),
-            BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8),
+            Height = 64, Margin = new Thickness(0, 0, 0, 12),
+            Background = new SolidColorBrush(Color.FromRgb(0x2a, 0x2d, 0x33)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x3a, 0x3d, 0x44)),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2),
             AllowDrop = true, Child = _dropText, Cursor = System.Windows.Input.Cursors.Hand
         };
         _drop.Drop += OnDrop;
@@ -83,9 +98,6 @@ public sealed class MainWindow : Window
         _drop.DragOver += (_, e) => { e.Effects = HasFolder(e) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
         _drop.MouseLeftButtonUp += (_, _) => Browse();
 
-        foreach (var p in new[] { "Safe (recompress in place)", "Medium (cap 2K)", "Max quality (BC7)", "Min (smallest)" })
-            _preset.Items.Add(p);
-        _preset.SelectedIndex = 0;
         foreach (var m in new[] { "No resize", "≤ 1024", "≤ 2048", "≤ 4096" }) _maxSize.Items.Add(m);
         _maxSize.SelectedIndex = 0;
         foreach (var o in new[] { "Keep container", "Force DDS", "Force KTX2" }) _output.Items.Add(o);
@@ -96,12 +108,16 @@ public sealed class MainWindow : Window
         _flat.SelectedIndex = 0;
 
         foreach (var c in new[] { _opaqueFmt, _oneBitFmt, _translucentFmt, _normalFmt })
-            foreach (var f in FormatChoices) c.Items.Add(f);
-        var safe = Preset.Safe();
-        _opaqueFmt.SelectedIndex = FormatIndex(safe.OpaqueFormat);
+            foreach (var f in FormatChoices) c.Items.Add(FormatLabel(f));
+        _opaqueFmt.SelectedIndex = FormatIndex(CompressionFormat.Bc1);
         _oneBitFmt.SelectedIndex = FormatIndex(CompressionFormat.Bc7);
         _translucentFmt.SelectedIndex = FormatIndex(CompressionFormat.Bc7);
         _normalFmt.SelectedIndex = FormatIndex(CompressionFormat.Bc7);
+
+        foreach (var q in new[] { "Fast", "Balanced", "Best quality" }) _quality.Items.Add(q);
+        _quality.SelectedIndex = 1;
+        for (int i = 1; i <= Environment.ProcessorCount; i++) _parallelism.Items.Add(i == Environment.ProcessorCount ? $"{i} (all cores)" : i.ToString());
+        _parallelism.SelectedIndex = Environment.ProcessorCount - 1;
 
         _preserveInput.KeyDown += (_, e) => { if (e.Key == Key.Enter) AddPreservePattern(); };
 
@@ -115,11 +131,50 @@ public sealed class MainWindow : Window
 
     private UIElement BuildLayout()
     {
-        var root = new StackPanel { Margin = new Thickness(16) };
-        root.Children.Add(_drop);
+        var root = new StackPanel { Margin = new Thickness(20) };
+        root.Children.Add(new TextBlock { Text = "Ordenador2026", FontSize = 20, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 14) });
+
+        _optimizePanel = BuildOptimizeTab();
+        _extraPanel = BuildExtraTab();
+        _extraPanel.Visibility = Visibility.Collapsed;
+
+        var tabRow = new StackPanel { Orientation = Orientation.Horizontal };
+        var optCol = new StackPanel { Margin = new Thickness(0, 0, 28, 0) };
+        optCol.Children.Add(_tabOptText);
+        optCol.Children.Add(_tabOptLine);
+        var extCol = new StackPanel();
+        extCol.Children.Add(_tabExtText);
+        extCol.Children.Add(_tabExtLine);
+        tabRow.Children.Add(optCol);
+        tabRow.Children.Add(extCol);
+        root.Children.Add(tabRow);
+        root.Children.Add(new Border { BorderBrush = (Brush)Resources["Border"], BorderThickness = new Thickness(0, 0, 0, 1), Margin = new Thickness(0, 10, 0, 14) });
+        root.Children.Add(_optimizePanel);
+        root.Children.Add(_extraPanel);
+
+        _tabOptText.MouseLeftButtonUp += (_, _) => SelectTab(true);
+        _tabExtText.MouseLeftButtonUp += (_, _) => SelectTab(false);
+        SelectTab(true);
+        return root;
+    }
+
+    private void SelectTab(bool optimize)
+    {
+        _optimizePanel.Visibility = optimize ? Visibility.Visible : Visibility.Collapsed;
+        _extraPanel.Visibility = optimize ? Visibility.Collapsed : Visibility.Visible;
+        var accent = (Brush)Resources["Accent"];
+        _tabOptLine.Background = optimize ? accent : Brushes.Transparent;
+        _tabExtLine.Background = optimize ? Brushes.Transparent : accent;
+        _tabOptText.Foreground = optimize ? (Brush)Resources["TextPrimary"] : (Brush)Resources["TextSecondary"];
+        _tabExtText.Foreground = optimize ? (Brush)Resources["TextSecondary"] : (Brush)Resources["TextPrimary"];
+    }
+
+    private UIElement BuildOptimizeTab()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(_drop);
 
         var opts = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        opts.Children.Add(Labeled("Preset", _preset, 180));
         opts.Children.Add(Labeled("Max size", _maxSize, 96));
         opts.Children.Add(Labeled("Output", _output, 120));
         opts.Children.Add(Labeled("Mipmaps", _mips, 130));
@@ -133,17 +188,16 @@ public sealed class MainWindow : Window
         }
         checks.Children.Add(_backup); checks.Children.Add(_dryRun); checks.Children.Add(_deleteJunk); checks.Children.Add(_gpu);
         opts.Children.Add(checks);
-        root.Children.Add(opts);
+        panel.Children.Add(opts);
 
-        root.Children.Add(BuildAdvanced());
-
-        root.Children.Add(_start);
-        root.Children.Add(_bar);
-        root.Children.Add(_status);
-        root.Children.Add(_stats);
-        root.Children.Add(new TextBlock { Text = "Activity  (recent files · failures)", Margin = new Thickness(0, 12, 0, 4), Foreground = new SolidColorBrush(Color.FromRgb(0x99, 0x99, 0x99)) });
-        root.Children.Add(_failures);
-        return root;
+        _start.Style = (Style)Resources["Primary"];
+        panel.Children.Add(_start);
+        panel.Children.Add(_bar);
+        panel.Children.Add(_status);
+        panel.Children.Add(_stats);
+        panel.Children.Add(new TextBlock { Text = "Activity  (recent files · failures)", Margin = new Thickness(0, 12, 0, 4), Foreground = new SolidColorBrush(Color.FromRgb(0x99, 0x99, 0x99)) });
+        panel.Children.Add(_failures);
+        return panel;
     }
 
     private static UIElement Labeled(string label, UIElement control, double width)
@@ -159,34 +213,50 @@ public sealed class MainWindow : Window
 
     private static int FormatIndex(CompressionFormat f) => Array.IndexOf(FormatChoices, f) is var i and >= 0 ? i : 0;
 
-    private UIElement BuildAdvanced()
+    private static string FormatLabel(CompressionFormat f) => f == CompressionFormat.Bc1WithAlpha ? "BC1 (alpha)" : f.ToString().ToUpperInvariant();
+
+    private UIElement BuildExtraTab()
     {
-        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var fmts = new WrapPanel();
-        fmts.Children.Add(Labeled("Opaque", _opaqueFmt, 96));
-        fmts.Children.Add(Labeled("Cutout alpha", _oneBitFmt, 96));
-        fmts.Children.Add(Labeled("Translucent", _translucentFmt, 96));
-        fmts.Children.Add(Labeled("Normal maps", _normalFmt, 96));
+        var panel = new StackPanel();
+
+        panel.Children.Add(SectionHeader("Compression format by texture kind"));
+        var fmts = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+        fmts.Children.Add(Labeled("Opaque", _opaqueFmt, 110));
+        fmts.Children.Add(Labeled("Cutout alpha", _oneBitFmt, 110));
+        fmts.Children.Add(Labeled("Translucent", _translucentFmt, 110));
+        fmts.Children.Add(Labeled("Normal maps", _normalFmt, 110));
+        fmts.Children.Add(Labeled("Encoder quality", _quality, 120));
+        fmts.Children.Add(Labeled("Parallel threads", _parallelism, 110));
         panel.Children.Add(fmts);
 
-        var preserveRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 4) };
-        var addBtn = new Button { Content = "Add", Padding = new Thickness(10, 2, 10, 2) };
+        panel.Children.Add(SectionHeader("Behaviour"));
+        var behavior = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        foreach (var cb in new[] { _fixBadSize, _convertLoose, _onlyIfSmaller, _skipOptimal, _keepTimestamps, _normalAsBc5 })
+        {
+            cb.Margin = new Thickness(0, 0, 0, 8);
+            behavior.Children.Add(cb);
+        }
+        panel.Children.Add(behavior);
+
+        panel.Children.Add(SectionHeader("Never touch (glob patterns, e.g. *\\interface\\*, *_n.dds)"));
+        var preserveRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
+        var addBtn = new Button { Content = "Add", Padding = new Thickness(14, 3, 14, 3) };
         addBtn.Click += (_, _) => AddPreservePattern();
-        preserveRow.Children.Add(new TextBlock { Text = "Never touch:  ", VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Color.FromRgb(0x99, 0x99, 0x99)) });
         preserveRow.Children.Add(_preserveInput);
         preserveRow.Children.Add(addBtn);
         panel.Children.Add(preserveRow);
+        panel.Children.Add(new TextBlock { Text = "Double-click a pattern to remove it.", Foreground = new SolidColorBrush(Color.FromRgb(0x77, 0x7a, 0x80)), FontSize = 11, Margin = new Thickness(0, 0, 0, 6) });
         panel.Children.Add(_preserveList);
         _preserveList.MouseDoubleClick += (_, _) => { if (_preserveList.SelectedItem is string s) _preserveList.Items.Remove(s); };
 
-        return new Expander
-        {
-            Header = "Advanced (formats · never-touch patterns)",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xbb, 0xbb, 0xbb)),
-            Margin = new Thickness(0, 0, 0, 10),
-            Content = panel
-        };
+        return panel;
     }
+
+    private static UIElement SectionHeader(string text) => new TextBlock
+    {
+        Text = text, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(0xbb, 0xbb, 0xbb)),
+        Margin = new Thickness(0, 0, 0, 8)
+    };
 
     private void AddPreservePattern()
     {
@@ -212,6 +282,14 @@ public sealed class MainWindow : Window
         public int OneBitFmt { get; set; }
         public int TranslucentFmt { get; set; }
         public int NormalFmt { get; set; }
+        public int Quality { get; set; } = 1;
+        public int Parallelism { get; set; } = Environment.ProcessorCount - 1;
+        public bool FixBadSize { get; set; } = true;
+        public bool ConvertLoose { get; set; }
+        public bool OnlyIfSmaller { get; set; } = true;
+        public bool SkipOptimal { get; set; } = true;
+        public bool KeepTimestamps { get; set; } = true;
+        public bool NormalAsBc5 { get; set; }
         public List<string> Preserve { get; set; } = new();
     }
 
@@ -223,12 +301,17 @@ public sealed class MainWindow : Window
             var s = JsonSerializer.Deserialize<SavedSettings>(File.ReadAllText(SettingsPath));
             if (s is null) return;
 
-            _preset.SelectedIndex = s.Preset; _maxSize.SelectedIndex = s.MaxSize; _output.SelectedIndex = s.Output;
+            _maxSize.SelectedIndex = s.MaxSize; _output.SelectedIndex = s.Output;
             _mips.SelectedIndex = s.Mips; _flat.SelectedIndex = s.Flat;
             _backup.IsChecked = s.Backup; _deleteJunk.IsChecked = s.DeleteJunk;
             if (_gpu.IsEnabled) _gpu.IsChecked = s.Gpu;
             _opaqueFmt.SelectedIndex = s.OpaqueFmt; _oneBitFmt.SelectedIndex = s.OneBitFmt;
             _translucentFmt.SelectedIndex = s.TranslucentFmt; _normalFmt.SelectedIndex = s.NormalFmt;
+            _quality.SelectedIndex = s.Quality;
+            if (s.Parallelism >= 0 && s.Parallelism < _parallelism.Items.Count) _parallelism.SelectedIndex = s.Parallelism;
+            _fixBadSize.IsChecked = s.FixBadSize; _convertLoose.IsChecked = s.ConvertLoose;
+            _onlyIfSmaller.IsChecked = s.OnlyIfSmaller; _skipOptimal.IsChecked = s.SkipOptimal;
+            _keepTimestamps.IsChecked = s.KeepTimestamps; _normalAsBc5.IsChecked = s.NormalAsBc5;
             foreach (var p in s.Preserve) _preserveList.Items.Add(p);
             if (s.LastFolder is { Length: > 0 } && Directory.Exists(s.LastFolder)) SetRoot(s.LastFolder);
         }
@@ -241,11 +324,15 @@ public sealed class MainWindow : Window
         {
             var s = new SavedSettings
             {
-                LastFolder = _root, Preset = _preset.SelectedIndex, MaxSize = _maxSize.SelectedIndex,
+                LastFolder = _root, MaxSize = _maxSize.SelectedIndex,
                 Output = _output.SelectedIndex, Mips = _mips.SelectedIndex, Flat = _flat.SelectedIndex,
                 Backup = _backup.IsChecked == true, DeleteJunk = _deleteJunk.IsChecked == true, Gpu = _gpu.IsChecked == true,
                 OpaqueFmt = _opaqueFmt.SelectedIndex, OneBitFmt = _oneBitFmt.SelectedIndex,
                 TranslucentFmt = _translucentFmt.SelectedIndex, NormalFmt = _normalFmt.SelectedIndex,
+                Quality = _quality.SelectedIndex, Parallelism = _parallelism.SelectedIndex,
+                FixBadSize = _fixBadSize.IsChecked == true, ConvertLoose = _convertLoose.IsChecked == true,
+                OnlyIfSmaller = _onlyIfSmaller.IsChecked == true, SkipOptimal = _skipOptimal.IsChecked == true,
+                KeepTimestamps = _keepTimestamps.IsChecked == true, NormalAsBc5 = _normalAsBc5.IsChecked == true,
                 Preserve = _preserveList.Items.Cast<string>().ToList()
             };
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
@@ -274,7 +361,7 @@ public sealed class MainWindow : Window
     private void SetRoot(string path)
     {
         _root = path;
-        _dropText.Text = "📁  " + path + "\n(click to change)";
+        _dropText.Text = path + "   —   click to change";
         _start.IsEnabled = true;
         _status.Text = "Ready.";
     }
@@ -282,14 +369,8 @@ public sealed class MainWindow : Window
     // ------------------------------------------------------------------ run
     private OrdenadorOptions BuildOptions()
     {
-        var opt = _preset.SelectedIndex switch
-        {
-            1 => Preset.Medium(),
-            2 => Preset.Max(),
-            3 => Preset.Min(),
-            _ => Preset.Safe()
-        };
-        opt.MaxSize = _maxSize.SelectedIndex switch { 1 => 1024, 2 => 2048, 3 => 4096, _ => opt.MaxSize };
+        var opt = new OrdenadorOptions();
+        opt.MaxSize = _maxSize.SelectedIndex switch { 1 => 1024, 2 => 2048, 3 => 4096, _ => 0 };
         opt.Output = _output.SelectedIndex switch { 1 => OutputContainer.ForceDds, 2 => OutputContainer.ForceKtx2, _ => OutputContainer.KeepSource };
         opt.Mips = _mips.SelectedIndex switch { 1 => MipmapMode.Rebuild, 2 => MipmapMode.Remove, _ => MipmapMode.MakeIfMissing };
         opt.FlatFillSize = _flat.SelectedIndex switch { 1 => 16, 2 => 8, 3 => 4, _ => 0 };
@@ -301,6 +382,14 @@ public sealed class MainWindow : Window
         opt.OneBitFormat = FormatChoices[_oneBitFmt.SelectedIndex];
         opt.TranslucentFormat = FormatChoices[_translucentFmt.SelectedIndex];
         opt.NormalMapFormat = FormatChoices[_normalFmt.SelectedIndex];
+        opt.Quality = _quality.SelectedIndex switch { 0 => CompressionQuality.Fast, 2 => CompressionQuality.BestQuality, _ => CompressionQuality.Balanced };
+        opt.Parallelism = _parallelism.SelectedIndex + 1;
+        opt.FixBadSize = _fixBadSize.IsChecked == true;
+        opt.ConvertLooseToDds = _convertLoose.IsChecked == true;
+        opt.OnlyIfSmaller = _onlyIfSmaller.IsChecked == true;
+        opt.SkipAlreadyOptimal = _skipOptimal.IsChecked == true;
+        opt.KeepTimestamps = _keepTimestamps.IsChecked == true;
+        opt.NormalMapsAsBc5 = _normalAsBc5.IsChecked == true;
         opt.Preserve.AddRange(_preserveList.Items.Cast<string>());
         return opt;
     }
@@ -381,11 +470,13 @@ public sealed class MainWindow : Window
     {
         if (!running) { _cts?.Dispose(); _cts = null; }
         _start.Content = running ? "Cancel" : "Start";
-        _drop.IsEnabled = _preset.IsEnabled = _maxSize.IsEnabled = _output.IsEnabled =
+        _drop.IsEnabled = _maxSize.IsEnabled = _output.IsEnabled =
             _mips.IsEnabled = _flat.IsEnabled = _backup.IsEnabled = _dryRun.IsEnabled =
             _deleteJunk.IsEnabled = _opaqueFmt.IsEnabled = _oneBitFmt.IsEnabled =
             _translucentFmt.IsEnabled = _normalFmt.IsEnabled = _preserveInput.IsEnabled =
-            _preserveList.IsEnabled = !running;
+            _preserveList.IsEnabled = _quality.IsEnabled = _parallelism.IsEnabled =
+            _fixBadSize.IsEnabled = _convertLoose.IsEnabled = _onlyIfSmaller.IsEnabled =
+            _skipOptimal.IsEnabled = _keepTimestamps.IsEnabled = _normalAsBc5.IsEnabled = !running;
         if (Ordenador.Core.Gpu.GpuBc7Encoder.Shared is { Available: true }) _gpu.IsEnabled = !running;
         if (!running) _bar.Value = 0;
     }

@@ -229,7 +229,7 @@ public sealed class TextureOptimizer
             }
         }
         if (ktx.KeyValues.Count == 0)
-            ktx.KeyValues.Add(("KTXwriter", System.Text.Encoding.UTF8.GetBytes("TexPress\0")));
+            ktx.KeyValues.Add(("KTXwriter", System.Text.Encoding.UTF8.GetBytes("Ordenador2026\0")));
 
         using var ms = new MemoryStream();
         ktx.Write(ms);
