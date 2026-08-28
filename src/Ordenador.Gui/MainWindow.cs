@@ -1,9 +1,11 @@
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using BCnEncoder.Encoder;
 using BCnEncoder.Shared;
@@ -77,6 +79,7 @@ public sealed class MainWindow : Window
         FontFamily = new FontFamily("Segoe UI");
         Background = (SolidColorBrush)Resources["Bg0"];
         Foreground = (SolidColorBrush)Resources["TextPrimary"];
+        SourceInitialized += (_, _) => DarkTitleBar();
 
         _dropText = new TextBlock
         {
@@ -482,4 +485,14 @@ public sealed class MainWindow : Window
     }
 
     private static string Mb(long b) => $"{b / 1024.0 / 1024.0:0.0} MB";
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    private void DarkTitleBar()
+    {
+        int on = 1;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    }
 }
