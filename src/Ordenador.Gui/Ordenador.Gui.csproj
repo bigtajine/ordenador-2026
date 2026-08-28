@@ -3,11 +3,13 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
-    <AssemblyName>Ordenador2026</AssemblyName>
+    <AssemblyName>TexPress</AssemblyName>
+    <Product>TexPress</Product>
     <RootNamespace>Ordenador.Gui</RootNamespace>
   </PropertyGroup>
 

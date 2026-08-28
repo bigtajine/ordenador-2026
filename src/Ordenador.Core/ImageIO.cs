@@ -106,14 +106,55 @@ public static class ImageIO
             case TextureContainer.Ktx2:
             {
                 var k = probe.Ktx2 ?? Ktx2File.Load(path);
-                if (!BcnFormats.IsBlockCompressed(k.Format))
-                    throw new NotSupportedException($"KTX2 vkFormat {k.VkFormat} is not a supported BCn format.");
-                return Decoder.DecodeRawToImageRgba32(k.Levels[0], k.Width, k.Height, k.Format);
+                if (BcnFormats.IsBlockCompressed(k.Format))
+                    return Decoder.DecodeRawToImageRgba32(k.Levels[0], k.Width, k.Height, k.Format);
+                if (BcnFormats.TryGetUncompressedLayout(k.VkFormat, out int channels, out bool bgr))
+                    return DecodeRawRgba(k.Levels[0], k.Width, k.Height, channels, bgr);
+                throw new NotSupportedException($"KTX2 vkFormat {k.VkFormat} is not a supported format.");
             }
 
             default:
                 return Image.Load<Rgba32>(path);
         }
+    }
+
+    /// <summary>Expand tightly-packed raw pixel bytes (1-4 channels, R8 or B8 leading order) to RGBA8.</summary>
+    private static Image<Rgba32> DecodeRawRgba(byte[] raw, int width, int height, int channels, bool bgrOrder)
+    {
+        var img = new Image<Rgba32>(width, height);
+        img.ProcessPixelRows(accessor =>
+        {
+            for (int y = 0; y < height; y++)
+            {
+                var row = accessor.GetRowSpan(y);
+                int rowStart = y * width * channels;
+                for (int x = 0; x < width; x++)
+                {
+                    int i = rowStart + x * channels;
+                    byte r, g, b, a = 255;
+                    switch (channels)
+                    {
+                        case 1:
+                            r = g = b = raw[i];
+                            break;
+                        case 2:
+                            r = g = b = raw[i];
+                            a = raw[i + 1];
+                            break;
+                        case 3:
+                            if (bgrOrder) { b = raw[i]; g = raw[i + 1]; r = raw[i + 2]; }
+                            else { r = raw[i]; g = raw[i + 1]; b = raw[i + 2]; }
+                            break;
+                        default: // 4
+                            if (bgrOrder) { b = raw[i]; g = raw[i + 1]; r = raw[i + 2]; a = raw[i + 3]; }
+                            else { r = raw[i]; g = raw[i + 1]; b = raw[i + 2]; a = raw[i + 3]; }
+                            break;
+                    }
+                    row[x] = new Rgba32(r, g, b, a);
+                }
+            }
+        });
+        return img;
     }
 
     private static int ReadHead(string path, Span<byte> buffer)

@@ -47,15 +47,24 @@ public sealed class TextureOptimizer
                 return Skip(path, oldSize, "loose image kept (enable convert-to-dds to compress)");
 
             // BC5 / SNORM normal maps are already optimal and need SNORM-aware
-            // re-encoding, which v1 does not do — never touch them.
-            if (probe.ExistingFormat == CompressionFormat.Bc5)
+            // re-encoding, which v1 does not do — never re-encode the pixels.
+            // Still allow a plain container repack (e.g. loose/DDS -> KTX2) since that
+            // doesn't touch the block data.
+            if (probe.ExistingFormat == CompressionFormat.Bc5 && probe.Container == targetContainer)
                 return Skip(path, oldSize, "BC5 normal map (already optimal)");
 
             bool resizeNeeded = _opt.MaxSize > 0 && Math.Max(probe.Width, probe.Height) > _opt.MaxSize;
-            bool needMips = _opt.GenerateMipmaps && probe.MipCount <= 1;
+            bool flatFillPossible = _opt.FlatFillSize > 0 && Math.Max(probe.Width, probe.Height) > _opt.FlatFillSize;
+            bool mipChangeNeeded = _opt.Mips switch
+            {
+                MipmapMode.Remove => probe.MipCount > 1,
+                MipmapMode.Rebuild => probe.IsCompressed,   // force re-encode of already-compressed sources
+                _ => probe.MipCount <= 1                     // MakeIfMissing
+            };
+            bool geometryMayChange = resizeNeeded || flatFillPossible;
 
             if (_opt.SkipAlreadyOptimal && probe.IsCompressed &&
-                probe.Container == targetContainer && !resizeNeeded && !needMips)
+                probe.Container == targetContainer && !geometryMayChange && !mipChangeNeeded)
                 return Skip(path, oldSize, $"already {probe.ExistingFormat} with mips");
 
             // --- decode + analyze --------------------------------------------
@@ -65,19 +74,33 @@ public sealed class TextureOptimizer
             if (targetFormat == CompressionFormat.Bc5) // decided normal->BC5 but we don't emit BC5 yet
                 targetFormat = CompressionFormat.Bc7;
 
-            GeometryFix(image, out string geoNote);
+            GeometryFix(image, analysis, out string geoNote);
 
-            // If the source is already this exact format+container with mips and no geometry
-            // change happened, there is nothing to gain.
+            // If the source is already this exact format+container with the wanted mip state and no
+            // geometry change happened, there is nothing to gain.
             if (_opt.SkipAlreadyOptimal && probe.IsCompressed && probe.Container == targetContainer &&
-                probe.ExistingFormat == targetFormat && !resizeNeeded && !needMips && geoNote.Length == 0)
+                probe.ExistingFormat == targetFormat && !mipChangeNeeded && geoNote.Length == 0)
                 return Skip(path, oldSize, $"already {targetFormat}");
 
             // --- encode -------------------------------------------------------
-            var encoder = BuildEncoder(targetFormat, targetContainer);
-            byte[] outBytes = targetContainer == TextureContainer.Ktx2
-                ? EncodeKtx2(encoder, image, targetFormat, probe)
-                : EncodeDds(encoder, image);
+            // BC7 is the expensive format; offload it to the GPU when possible, everything else on CPU.
+            var gpu = (targetFormat == CompressionFormat.Bc7 && _opt.UseGpu) ? Gpu.GpuBc7Encoder.Shared : null;
+            bool useGpu = gpu is { Available: true };
+
+            byte[] outBytes;
+            if (targetContainer == TextureContainer.Ktx2)
+            {
+                byte[][] mips = useGpu
+                    ? gpu!.EncodeMips(image, srgb: false, _opt.WantMipmaps)
+                    : BuildEncoder(targetFormat, targetContainer).EncodeToRawBytes(image);
+                outBytes = BuildKtx2(mips, image, targetFormat, probe);
+            }
+            else // DDS
+            {
+                outBytes = useGpu
+                    ? gpu!.EncodeDds(image, srgb: false, _opt.WantMipmaps)
+                    : EncodeDds(BuildEncoder(targetFormat, targetContainer), image);
+            }
 
             // --- decide output path + whether to keep -------------------------
             string outPath = OutputPath(path, probe.Container, targetContainer);
@@ -123,24 +146,32 @@ public sealed class TextureOptimizer
         }
     };
 
-    private void GeometryFix(Image<Rgba32> image, out string note)
+    private void GeometryFix(Image<Rgba32> image, ImageAnalysis analysis, out string note)
     {
         note = "";
         int w = image.Width, h = image.Height;
-        int nw = w, nh = h;
+        int nw, nh;
 
-        // Downscale so the longest edge ≤ MaxSize, preserving aspect.
-        if (_opt.MaxSize > 0 && Math.Max(w, h) > _opt.MaxSize)
+        // A flat single-colour texture carries no detail: collapse it to a tiny square (lossless).
+        if (_opt.FlatFillSize > 0 && analysis.SingleColor && Math.Max(w, h) > _opt.FlatFillSize)
         {
-            double scale = (double)_opt.MaxSize / Math.Max(w, h);
-            nw = Math.Max(4, (int)Math.Round(w * scale));
-            nh = Math.Max(4, (int)Math.Round(h * scale));
+            nw = nh = _opt.FlatFillSize;
         }
-
-        if (_opt.FixBadSize)
+        else
         {
-            nw = RoundToMultiple(nw, 4);
-            nh = RoundToMultiple(nh, 4);
+            nw = w; nh = h;
+            // Downscale so the longest edge ≤ MaxSize, preserving aspect.
+            if (_opt.MaxSize > 0 && Math.Max(w, h) > _opt.MaxSize)
+            {
+                double scale = (double)_opt.MaxSize / Math.Max(w, h);
+                nw = Math.Max(4, (int)Math.Round(w * scale));
+                nh = Math.Max(4, (int)Math.Round(h * scale));
+            }
+            if (_opt.FixBadSize)
+            {
+                nw = RoundToMultiple(nw, 4);
+                nh = RoundToMultiple(nh, 4);
+            }
         }
 
         if (nw != w || nh != h)
@@ -154,7 +185,7 @@ public sealed class TextureOptimizer
     {
         var enc = new BcEncoder(format);
         enc.OutputOptions.Quality = _opt.Quality;
-        enc.OutputOptions.GenerateMipMaps = _opt.GenerateMipmaps;
+        enc.OutputOptions.GenerateMipMaps = _opt.WantMipmaps;
         enc.OutputOptions.FileFormat = container == TextureContainer.Ktx2 ? OutputFileFormat.Ktx : OutputFileFormat.Dds;
         enc.OutputOptions.DdsPreferDxt10Header = format is CompressionFormat.Bc7;
         // Files are already processed in parallel across the batch; keep each encode single-threaded
@@ -171,10 +202,10 @@ public sealed class TextureOptimizer
         return ms.ToArray();
     }
 
-    private static byte[] EncodeKtx2(BcEncoder encoder, Image<Rgba32> image,
+    private static byte[] BuildKtx2(byte[][] mips, Image<Rgba32> image,
         CompressionFormat format, ProbeInfo probe)
     {
-        byte[][] mips = encoder.EncodeToRawBytes(image); // [mip][blockData], index 0 = largest
+        // mips: [mip][blockData], index 0 = largest
         var ktx = new Ktx2File
         {
             VkFormat = BcnFormats.ToVkFormat(format, srgb: false),
@@ -198,7 +229,7 @@ public sealed class TextureOptimizer
             }
         }
         if (ktx.KeyValues.Count == 0)
-            ktx.KeyValues.Add(("KTXwriter", System.Text.Encoding.UTF8.GetBytes("Ordenador2026\0")));
+            ktx.KeyValues.Add(("KTXwriter", System.Text.Encoding.UTF8.GetBytes("TexPress\0")));
 
         using var ms = new MemoryStream();
         ktx.Write(ms);

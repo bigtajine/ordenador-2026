@@ -83,9 +83,38 @@ public static class BcnFormats
             case 144: return CompressionFormat.Bc6S;
             case 146: srgb = true; goto case 145;
             case 145: return CompressionFormat.Bc7;
+            // Uncompressed raster formats. All decode via TryGetUncompressedLayout in ImageIO;
+            // here they just need to not be reported as Unknown / block-compressed.
             case 43: srgb = true; goto case 37;
-            case 37: return CompressionFormat.Rgba;
+            case 37:  // R8G8B8A8
+            case 44:  // B8G8R8A8_UNORM
+            case 50:  // B8G8R8A8_SRGB
+            case 23:  // R8G8B8_UNORM
+            case 29:  // B8G8R8_UNORM
+            case 16:  // R8G8_UNORM
+            case 9:   // R8_UNORM
+                return CompressionFormat.Rgba;
             default: return CompressionFormat.Unknown;
+        }
+    }
+
+    /// <summary>
+    /// Describes the byte layout of a common uncompressed Vulkan raster format so its raw KTX2
+    /// level bytes can be expanded to RGBA8 without a full Vulkan-format table. Returns false for
+    /// anything not covered (block-compressed formats, 16/32-bit float, etc.).
+    /// </summary>
+    public static bool TryGetUncompressedLayout(uint vk, out int channels, out bool bgrOrder)
+    {
+        channels = 0; bgrOrder = false;
+        switch (vk)
+        {
+            case 9: channels = 1; return true;                  // R8_UNORM
+            case 16: channels = 2; return true;                 // R8G8_UNORM
+            case 23: channels = 3; return true;                 // R8G8B8_UNORM
+            case 29: channels = 3; bgrOrder = true; return true; // B8G8R8_UNORM
+            case 37: case 43: channels = 4; return true;                  // R8G8B8A8_UNORM/SRGB
+            case 44: case 50: channels = 4; bgrOrder = true; return true; // B8G8R8A8_UNORM/SRGB
+            default: return false;
         }
     }
 
@@ -117,23 +146,38 @@ public static class BcnFormats
             return true;
         }
 
-        if (fourcc == FourCC("DXT1")) format = CompressionFormat.Bc1;
-        else if (fourcc == FourCC("DXT3")) format = CompressionFormat.Bc2;
-        else if (fourcc == FourCC("DXT5")) format = CompressionFormat.Bc3;
-        else if (fourcc == FourCC("ATI1") || fourcc == FourCC("BC4U")) format = CompressionFormat.Bc4;
-        else if (fourcc == FourCC("ATI2") || fourcc == FourCC("BC5U")) format = CompressionFormat.Bc5;
+        const uint DDPF_ALPHAPIXELS = 0x1;
+
+        // Legacy (pre-DX10) FourCCs. DXT1 doubles as Bc1/Bc1WithAlpha depending on whether the
+        // pixel format declares an alpha channel (both share the same block layout).
+        if (fourcc == FourCC("DXT1"))
+            format = (pfFlags & DDPF_ALPHAPIXELS) != 0 ? CompressionFormat.Bc1WithAlpha : CompressionFormat.Bc1;
+        else if (fourcc == FourCC("DXT2") || fourcc == FourCC("DXT3")) format = CompressionFormat.Bc2;
+        else if (fourcc == FourCC("DXT4") || fourcc == FourCC("DXT5")) format = CompressionFormat.Bc3;
+        else if (fourcc == FourCC("ATI1") || fourcc == FourCC("BC4U") || fourcc == FourCC("BC4S") || fourcc == FourCC("3DC1"))
+            format = CompressionFormat.Bc4;
+        else if (fourcc == FourCC("ATI2") || fourcc == FourCC("BC5U") || fourcc == FourCC("BC5S") || fourcc == FourCC("3DC2"))
+            format = CompressionFormat.Bc5;
         else if (fourcc == FourCC("DX10") && header.Length >= 148)
         {
             uint dxgi = BitConverter.ToUInt32(header.Slice(128, 4));
             format = dxgi switch
             {
+                // BC1_TYPELESS/UNORM/UNORM_SRGB
                 70 or 71 or 72 => CompressionFormat.Bc1,
+                // BC2_TYPELESS/UNORM/UNORM_SRGB
                 73 or 74 or 75 => CompressionFormat.Bc2,
+                // BC3_TYPELESS/UNORM/UNORM_SRGB
                 76 or 77 or 78 => CompressionFormat.Bc3,
+                // BC4_TYPELESS/UNORM/SNORM
                 79 or 80 or 81 => CompressionFormat.Bc4,
+                // BC5_TYPELESS/UNORM/SNORM
                 82 or 83 or 84 => CompressionFormat.Bc5,
+                // BC6H_TYPELESS/UF16, BC6H_SF16
                 95 or 96 => CompressionFormat.Bc6U,
-                97 or 98 or 99 => CompressionFormat.Bc7,
+                97 => CompressionFormat.Bc6S,
+                // BC7_TYPELESS/UNORM/UNORM_SRGB
+                98 or 99 or 100 => CompressionFormat.Bc7,
                 _ => CompressionFormat.Rgba
             };
         }

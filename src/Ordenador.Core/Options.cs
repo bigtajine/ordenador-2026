@@ -26,6 +26,17 @@ public enum OutputContainer
     ForceKtx2
 }
 
+/// <summary>Mipmap handling, mirroring the classic tool's remove / make-if-not / reburn dropdown.</summary>
+public enum MipmapMode
+{
+    /// <summary>Strip mipmaps – write a single level.</summary>
+    Remove,
+    /// <summary>Generate a mip chain only when the source has none (default).</summary>
+    MakeIfMissing,
+    /// <summary>Always regenerate the full mip chain, even if the source already has one.</summary>
+    Rebuild
+}
+
 /// <summary>Alpha content classification of a source image.</summary>
 public enum AlphaKind
 {
@@ -54,13 +65,23 @@ public sealed class OrdenadorOptions
 
     public CompressionQuality Quality { get; set; } = CompressionQuality.Balanced;
 
+    /// <summary>Use the GPU (Direct3D 11) for BC7 encoding when a GPU is available. Falls back to CPU otherwise.</summary>
+    public bool UseGpu { get; set; } = true;
+
     // --- geometry -----------------------------------------------------------
-    /// <summary>Generate a full mip chain.</summary>
-    public bool GenerateMipmaps { get; set; } = true;
+    /// <summary>Mipmap policy (classic: remove / make-if-not / reburn).</summary>
+    public MipmapMode Mips { get; set; } = MipmapMode.MakeIfMissing;
     /// <summary>Downscale so the longest edge is ≤ this. 0 = never resize.</summary>
     public int MaxSize { get; set; }
     /// <summary>Round non power-of-two / non-multiple-of-4 dimensions up to a valid block size.</summary>
     public bool FixBadSize { get; set; } = true;
+    /// <summary>Shrink flat single-colour textures to this square size (classic "resize patterns"). 0 = off; else 16/8/4.</summary>
+    public int FlatFillSize { get; set; }
+    /// <summary>Delete junk: thumbs.db, pspbrwse.jbf, and loose BMP/TGA that have a same-name DDS.</summary>
+    public bool DeleteJunk { get; set; }
+
+    /// <summary>True unless mipmaps are being stripped.</summary>
+    public bool WantMipmaps => Mips != MipmapMode.Remove;
 
     // --- containers / io ----------------------------------------------------
     public OutputContainer Output { get; set; } = OutputContainer.KeepSource;

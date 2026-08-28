@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <!-- net8.0-windows + win-x64: GPU BC7 uses DirectXTex (native, Windows-only). -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -16,6 +18,8 @@
     <!-- 3.1.x is the last Apache-2.0 licensed ImageSharp; 4.x requires a paid Six Labors license. -->
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
+    <!-- GPU BC7 encoder (falls back to CPU when no GPU/DirectX). -->
+    <PackageReference Include="DirectXTexNet" Version="1.0.7" />
   </ItemGroup>
 
 </Project>

@@ -13,10 +13,12 @@ public sealed class BatchReport
     public int Failed { get; set; }
     public long OldBytes { get; set; }
     public long NewBytes { get; set; }
+    public int Deleted { get; set; }
+    public long Freed { get; set; }
     public TimeSpan Elapsed { get; set; }
     public List<OptimizeResult> Results { get; } = new();
 
-    public long Saved => OldBytes - NewBytes;
+    public long Saved => OldBytes - NewBytes + Freed;
     public double SavedPercent => OldBytes == 0 ? 0 : 100.0 * Saved / OldBytes;
 }
 
@@ -52,7 +54,47 @@ public static class BatchOptimizer
         IProgress<BatchProgress>? progress = null, CancellationToken ct = default)
     {
         var files = Discover(root, opt);
-        return Run(files, opt, progress, ct);
+        var report = Run(files, opt, progress, ct);
+        if (opt.DeleteJunk && !ct.IsCancellationRequested)
+        {
+            var (deleted, freed, _) = Housekeep(root, opt.DryRun);
+            report.Deleted = deleted;
+            report.Freed = freed;
+        }
+        return report;
+    }
+
+    /// <summary>
+    /// Delete junk: <c>thumbs.db</c>, <c>pspbrwse.jbf</c>, and loose BMP/TGA that are superseded by a
+    /// same-name DDS in the same folder. Honours <paramref name="dryRun"/> (counts but keeps files).
+    /// </summary>
+    public static (int deleted, long freed, List<string> names) Housekeep(string root, bool dryRun)
+    {
+        var names = new List<string>();
+        if (File.Exists(root)) root = Path.GetDirectoryName(root) ?? root;
+        if (!Directory.Exists(root)) return (0, 0, names);
+
+        var trash = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "thumbs.db", "pspbrwse.jbf" };
+        var toDelete = new List<string>();
+        foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            if (trash.Contains(Path.GetFileName(f))) { toDelete.Add(f); continue; }
+            var ext = Path.GetExtension(f).ToLowerInvariant();
+            if (ext is ".bmp" or ".tga")
+            {
+                var dds = Path.Combine(Path.GetDirectoryName(f)!, Path.GetFileNameWithoutExtension(f) + ".dds");
+                if (File.Exists(dds)) toDelete.Add(f);
+            }
+        }
+
+        int deleted = 0; long freed = 0;
+        foreach (var f in toDelete)
+        {
+            long len; try { len = new FileInfo(f).Length; } catch { len = 0; }
+            if (!dryRun) { try { File.Delete(f); } catch { continue; } }
+            deleted++; freed += len; names.Add(f);
+        }
+        return (deleted, freed, names);
     }
 
     public static BatchReport Run(IReadOnlyList<string> files, OrdenadorOptions opt,
